@@ -54,8 +54,6 @@ func sessionPath() (string, error) {
 	return filepath.Join(base, "amptui", "session.json"), nil
 }
 
-func (m Model) serverID() string { return m.cfg.Backend + "|" + m.cfg.ServerURL }
-
 // SaveSession writes the current queue and play state. Best effort: a
 // failure only means the next launch starts empty.
 func (m Model) SaveSession() error {

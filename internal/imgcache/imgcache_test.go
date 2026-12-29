@@ -133,3 +133,22 @@ func TestMigrateClearsOldFormatOnce(t *testing.T) {
 		t.Error("second Migrate cleared a current cache")
 	}
 }
+
+// A fetch started for one server files its image under that server, even
+// when the app has moved to another by the time it's done.
+func TestServerOutlivesNamespaceChange(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Cleanup(func() { SetNamespace("") })
+	SetNamespace("plex|a")
+	a := Current()
+	SetNamespace("plex|b")
+	if err := a.Put("grid/1", 0, 0, []byte("a's cover")); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := Get("grid/1", 0, 0); got != nil {
+		t.Errorf("server b's item 1 shows %q", got)
+	}
+	if got, _ := a.Get("grid/1", 0, 0); string(got) != "a's cover" {
+		t.Errorf("server a's own copy = %q", got)
+	}
+}

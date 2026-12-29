@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -48,6 +49,7 @@ const (
 	settingsOutcomeRefresh
 	settingsOutcomeCommit
 	settingsOutcomePurgeImgs
+	settingsOutcomeSignIn
 )
 
 // settingsModel owns the settings screen: editable fields, cursor, edit
@@ -71,6 +73,9 @@ type settingsField struct {
 	label   string
 	desc    string
 	value   func(v *settingsValues) string
+	// signIn marks the "Sign in with Plex" row: enter opens the sign-in
+	// instead of an editor, so its field is only a stand-in.
+	signIn bool
 }
 
 type settingsModel struct {
@@ -80,9 +85,9 @@ type settingsModel struct {
 	editing bool
 	savedAt time.Time
 	err     error
-	// relaunch is set once the user changes a connection setting under a
-	// running client; the View then shows a persistent relaunch notice.
-	relaunch bool
+	// notice is what the parent has to say about a server that was
+	// entered but isn't connected to yet (see connectionNotice).
+	notice string
 	// before is the bound values as they were when editing started, so
 	// esc can put them back (huh writes into them on every keystroke).
 	before settingsValues
@@ -131,10 +136,24 @@ func newSettingsModel(cfg config.Config) settingsModel {
 		// behaves as, rather than on nothing.
 		DownloadQuality: media.ParseDownloadQuality(cfg.DownloadQuality).String(),
 	}
-	return settingsModel{
+	s := settingsModel{
 		fields: buildSettingsFields(v),
 		values: v,
 	}
+	if !cfg.IsValid() && !cfg.IsJellyfin() {
+		// Not set up yet: start on the easy way in.
+		s.cursor = slices.IndexFunc(s.fields, func(f settingsField) bool { return f.signIn })
+	}
+	return s
+}
+
+// reseed is s showing cfg, after something other than its own fields
+// changed it.
+func (s settingsModel) reseed(cfg config.Config) settingsModel {
+	out := newSettingsModel(cfg)
+	out.cursor, out.savedAt = s.cursor, s.savedAt
+	out, _ = out.ForwardMsg(s.size)
+	return out
 }
 
 // Init forwards each field's Init cmd in a single batch so huh's
@@ -169,6 +188,9 @@ func (s settingsModel) HandleKey(msg tea.KeyPressMsg, km KeyMap) (settingsModel,
 	case key.Matches(msg, km.Enter):
 		if s.cursor < 0 || s.cursor >= len(s.fields) {
 			return s, nil, settingsOutcomeNone
+		}
+		if s.fields[s.cursor].signIn {
+			return s, nil, settingsOutcomeSignIn
 		}
 		s.editing = true
 		s.before = *s.values
@@ -263,10 +285,6 @@ func (s *settingsModel) MarkSaved(err error) {
 	}
 }
 
-// NoteRelaunchRequired marks that a connection setting changed under a
-// running client, so the View shows a persistent relaunch notice.
-func (s *settingsModel) NoteRelaunchRequired() { s.relaunch = true }
-
 // Values returns the current bound values so the parent can copy them
 // into its own config on commit.
 func (s settingsModel) Values() settingsValues { return *s.values }
@@ -301,10 +319,8 @@ func (s settingsModel) View(title string, bodyHeight int, statsBody string) stri
 	case time.Since(s.savedAt) < 2*time.Second:
 		head.WriteString(npStyle.Render("saved ✓") + "\n")
 	}
-	// Persistent until relaunch — connection changes are saved but the
-	// running client keeps the old ones.
-	if s.relaunch {
-		head.WriteString(errStyle.Render("⚠ relaunch amptui for the new server / credentials to take effect") + "\n")
+	if s.notice != "" {
+		head.WriteString(errStyle.Width(max(s.size.Width, 20)).Render("⚠ "+s.notice) + "\n")
 	}
 
 	var b strings.Builder
@@ -427,6 +443,7 @@ func buildSettingsFields(v *settingsValues) []settingsField {
 		}
 		return "••••••••"
 	}
+	const signInDesc = "Opens plex.tv in your browser, then lists your servers. Fills in the two settings below."
 	const libDesc = "Section name or key. Leave empty to show the picker on startup."
 	const reportDesc = "Show in the server's Now Playing and count plays."
 	const folderDesc = "Where `d` saves tracks and albums. Empty disables downloads."
@@ -437,6 +454,10 @@ func buildSettingsFields(v *settingsValues) []settingsField {
 				huh.NewOption("plex", "plex"),
 				huh.NewOption("jellyfin", "jellyfin"),
 			).Value(&v.Backend)},
+		{section: "Server", label: "Sign in with Plex", desc: signInDesc, signIn: true,
+			value:   func(*settingsValues) string { return helpStyle.Render("press enter") },
+			field:   huh.NewNote().Title("Sign in with Plex"),
+			visible: isPlex},
 		{section: "Server", label: "Server URL", value: func(v *settingsValues) string { return orNote(v.ServerURL, "not set") },
 			field: huh.NewInput().Title("Server URL").Value(&v.ServerURL).Validate(validateServerURL)},
 		{section: "Server", label: "Token", value: func(v *settingsValues) string { return secret(v.Token) },

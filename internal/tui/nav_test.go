@@ -260,7 +260,7 @@ func TestSettingsEscCancelsEdit(t *testing.T) {
 	m = upd.(Model)
 	m.screen = screenSettings
 
-	m = press(m, keyJ)     // Backend → Server URL
+	m.settings.cursor = settingsFieldIndex(t, m, "Server URL")
 	m = press(m, keyEnter) // edit
 	m = typeText(m, "/typo")
 	if m.settings.values.ServerURL != "https://keep.example/typo" {

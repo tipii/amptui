@@ -6,7 +6,8 @@ backend = "plex"
 
 server_url = "http://192.168.1.10:32400"
 
-# Plex auth (backend = "plex"): an X-Plex-Token.
+# Plex auth (backend = "plex"): an X-Plex-Token. "Sign in with Plex" in the
+# settings screen fills in this and server_url.
 plex_token = "your-X-Plex-Token-here"
 
 # Jellyfin auth (backend = "jellyfin"): username + password, exchanged for

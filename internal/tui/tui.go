@@ -41,6 +41,7 @@ import (
 	"github.com/tipii/amptui/internal/media"
 	"github.com/tipii/amptui/internal/mpris"
 	"github.com/tipii/amptui/internal/player"
+	"github.com/tipii/amptui/internal/plex"
 )
 
 // tickMsg is delivered every second to refresh the now-playing line and
@@ -65,6 +66,16 @@ type Model struct {
 	playerErr error
 	client    media.Backend
 	player    *player.Player // may be nil if mpv is unavailable
+
+	// connected is the config client was made from, which cfg can run
+	// ahead of; conn counts the servers there have been, to tell their
+	// answers apart (see connect.go).
+	connected config.Config
+	conn      int
+	// auth is plex.tv, for signing in; signIn the modal while it's open
+	// (see signin.go).
+	auth   *plex.Auth
+	signIn *signInModal
 
 	// mpris publishes playback to the desktop and relays its media keys
 	// (see mediactl.go); nil without a session bus. mediaArtKey is the
@@ -318,6 +329,8 @@ func New(cfg config.Config, client media.Backend, p *player.Player, playerErr er
 		cfg:          cfg,
 		playerErr:    playerErr,
 		client:       client,
+		connected:    cfg,
+		auth:         plex.NewAuth(""),
 		player:       p,
 		keymap:       NewKeyMap(),
 		helpModel:    help.New(),
@@ -425,7 +438,7 @@ func (m Model) Init() tea.Cmd {
 		cmds = append(cmds, loadOrSyncLibrary(m.client, active, m.syncProg))
 		cmds = append(cmds, m.dashboard.Load(m.client, active.Key))
 	}
-	return tea.Batch(cmds...)
+	return tagReplies(m.conn, tea.Batch(cmds...))
 }
 
 // tick drives a once-a-second refresh so the now-playing line stays current.

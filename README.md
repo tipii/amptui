@@ -13,7 +13,7 @@ interface, and [mpv](https://mpv.io/) for audio playback.
 
 Working today:
 
-- [x] Connect to a Plex server (manual token auth) or a Jellyfin server (username/password)
+- [x] Connect to a Plex server (sign in through the browser, or a token) or a Jellyfin server (username/password), and switch between them without relaunching
 - [x] Browse: libraries → artists → albums → tracks (list or grid)
 - [x] Plex-style sorting per level (`o`) — title, year, date added, duration, counts — remembered across launches
 - [x] Dashboard home: what's playing and what's next, a listening heatmap and the library's numbers, then cover-art rows — jump back in, recently added, most played, rediscover, unplayed picks, playlists
@@ -39,8 +39,8 @@ Working today:
 ## Requirements
 
 - [mpv](https://mpv.io/) on your `PATH` (playback is disabled gracefully if missing)
-- A music library on either a Plex Media Server (with an `X-Plex-Token`) or a
-  Jellyfin server (with a username + password)
+- A music library on either a Plex Media Server (your own, or one shared with
+  your account) or a Jellyfin server (with a username + password)
 - Optional: [chafa](https://hpjansson.org/chafa/), for sharper cover art on
   terminals without Kitty graphics
 - To build from source: Go 1.26.8+
@@ -97,8 +97,24 @@ runs it on every pull request.
 
 Every setting is editable from inside the app — press `,` to open the
 settings screen, `j`/`k` to move, `enter` to edit, `enter` again to save.
-First-run with no config drops you straight there so you can pick a backend
-and paste in your credentials.
+First-run with no config drops you straight there, on **Sign in with Plex**.
+
+### Signing in to Plex
+
+Press `enter` on **Sign in with Plex** in settings. The sign-in happens on
+plex.tv, in your browser; over SSH, open the link it shows on any device
+(`c` copies it). Then pick a server, your own or one shared with you.
+
+amptui never sees your password. It saves that server's token and the best
+address that answers: local, else remote, else Plex's relay, which limits
+bandwidth. If the address stops working, because you're away from home or the
+server moved, sign in again. You can also type a server and token yourself.
+
+Moving to another server stops what's playing and clears the queue; downloads
+already queued finish from the server they came from. A server you type in is
+connected to when you leave settings.
+
+### Settings
 
 Settings (the required ones depend on the backend — see below):
 
@@ -106,7 +122,7 @@ Settings (the required ones depend on the backend — see below):
 | ------------------- | --------------------- | ----------------------- | -------------------------------------------------------------------- |
 | Backend             | `backend`             | `plex` / `jellyfin`     | Which server type to drive. Defaults to `plex`.                      |
 | Server URL          | `server_url`          | `http://host:32400`     | Your server. Required. (Jellyfin is usually port `8096`.)            |
-| Plex token          | `plex_token`          | `X-Plex-Token`          | **Plex only.** See Plex's [auth token guide](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/). |
+| Plex token          | `plex_token`          | `X-Plex-Token`          | **Plex only.** Signing in fills it and the URL in. By hand: Plex's [auth token guide](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/). |
 | Jellyfin username   | `jellyfin_username`   | account name            | **Jellyfin only.**                                                   |
 | Jellyfin password   | `jellyfin_password`   | account password        | **Jellyfin only.** Exchanged for a token + user id at startup.       |
 | Default library     | `default_library`     | name or section key     | Skips the library picker on launch.                                  |
@@ -424,7 +440,7 @@ is retried a few times before the sync gives up with the error.
 cmd/amptui/        entrypoint: config → connect → launch UI
 internal/config/   TOML + env config loading
 internal/media/    backend-neutral types and the Backend interface
-internal/plex/     Plex HTTP client (hand-written, no SDK)
+internal/plex/     Plex HTTP client and sign-in (hand-written, no SDK)
 internal/jellyfin/ Jellyfin HTTP client
 internal/player/   mpv subprocess driven over its JSON IPC socket
 internal/mpris/    MPRIS D-Bus server: OS media keys + now-playing metadata
@@ -432,6 +448,7 @@ internal/library/  on-disk cache for a music section (browse + search read from 
 internal/imgcache/ on-disk thumbnail bytes + terminal-protocol detection
 internal/tui/      Bubble Tea UI: dashboard, browser, modals, settings
 internal/version/  the version --version prints and the servers are told
+internal/plextest/ stand-in Plex server and plex.tv, for tests
 scripts/notices/   writes THIRD_PARTY_NOTICES for releases
 ```
 

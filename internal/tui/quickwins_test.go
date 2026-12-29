@@ -203,7 +203,7 @@ func TestSessionRoundTrip(t *testing.T) {
 	}
 
 	other := newQueueTestModel(t, secs)
-	other.cfg.ServerURL = "http://elsewhere"
+	other.connected.ServerURL = "http://elsewhere"
 	other = other.RestoreSession()
 	if len(other.queue) != 0 || other.repeat != player.RepeatQueue {
 		t.Errorf("other server: queue=%v repeat=%v; want no queue but the modes", keys(other.queue), other.repeat)

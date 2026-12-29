@@ -37,6 +37,8 @@ func (m Model) View() tea.View {
 		background = m.browserView()
 	}
 	switch {
+	case m.signIn != nil:
+		v.SetContent(m.overlayBox(background, m.signInModalBox()))
 	case m.showHelp:
 		v.SetContent(m.overlayBox(background, m.helpModalBox()))
 	case m.showInfo:
