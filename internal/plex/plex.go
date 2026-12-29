@@ -11,6 +11,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,6 +41,21 @@ var deviceName = func() string {
 	}
 	return "amptui"
 }()
+
+const product = "amptui"
+
+// ErrRefused is a 401: the server doesn't take the token (any more).
+var ErrRefused = errors.New("the server refused the token")
+
+// identify says which app and device is asking, and that we want JSON.
+func identify(req *http.Request) {
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-Plex-Client-Identifier", clientIdentifier)
+	req.Header.Set("X-Plex-Product", product)
+	req.Header.Set("X-Plex-Version", version.String())
+	req.Header.Set("X-Plex-Device-Name", deviceName)
+	req.Header.Set("X-Plex-Platform", runtime.GOOS)
+}
 
 // Client is a thin HTTP wrapper around a Plex Media Server.
 type Client struct {
@@ -74,7 +90,6 @@ func (c *Client) getJSONWith(ctx context.Context, hc *http.Client, path string, 
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Accept", "application/json")
 	c.setHeaders(req)
 
 	resp, err := hc.Do(req)
@@ -83,6 +98,9 @@ func (c *Client) getJSONWith(ctx context.Context, hc *http.Client, path string, 
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusUnauthorized {
+		return ErrRefused // its body is an HTML page saying the same
+	}
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return fmt.Errorf("GET %s: %s: %s", path, resp.Status, strings.TrimSpace(string(body)))
@@ -93,12 +111,8 @@ func (c *Client) getJSONWith(ctx context.Context, hc *http.Client, path string, 
 // setHeaders adds auth and the client description Plex shows for this
 // player.
 func (c *Client) setHeaders(req *http.Request) {
+	identify(req)
 	req.Header.Set("X-Plex-Token", c.token)
-	req.Header.Set("X-Plex-Client-Identifier", clientIdentifier)
-	req.Header.Set("X-Plex-Product", "amptui")
-	req.Header.Set("X-Plex-Version", version.String())
-	req.Header.Set("X-Plex-Device-Name", deviceName)
-	req.Header.Set("X-Plex-Platform", runtime.GOOS)
 }
 
 // ServerName returns the server's friendlyName from the root endpoint.

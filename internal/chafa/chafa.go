@@ -19,6 +19,8 @@ import (
 	"sync"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/tipii/amptui/internal/detach"
 )
 
 var (
@@ -27,6 +29,15 @@ var (
 	// canDisableProbe is set when this chafa has --probe (1.16+).
 	canDisableProbe bool
 )
+
+// detached keeps chafa off the terminal. By default it probes the
+// terminal through the controlling tty and waits up to 5s for an answer —
+// but amptui owns that tty in raw mode, so the answer never comes (it
+// would arrive as amptui's input, and the query would land on its
+// screen). Every render then hung until killed. Detached, there's no tty
+// for chafa to reach, whatever its version; without Unix sessions,
+// --probe off (chafa 1.16+) still keeps it from asking.
+func detached(cmd *exec.Cmd) *exec.Cmd { return detach.Command(cmd) }
 
 // Available reports whether chafa is on PATH (looked up once).
 func Available() bool {

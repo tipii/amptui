@@ -35,11 +35,25 @@ var (
 )
 
 // SetNamespace scopes every key to the given server identity (e.g. its
-// backend and URL). Call once the server is known, before any Get/Put.
+// backend and URL). Call when the server is known, before any Get/Put,
+// and again on moving to another one.
 func SetNamespace(ns string) {
 	mu.Lock()
 	namespace = ns
 	mu.Unlock()
+}
+
+// Server is the cache of one server's images. A background fetch takes
+// Current when it's started and sticks to it: with the package-level
+// functions, one still running when the user moved to another server
+// would file its image under the new server's item with the same key.
+type Server struct{ ns string }
+
+// Current is the cache of the server SetNamespace last named.
+func Current() Server {
+	mu.Lock()
+	defer mu.Unlock()
+	return Server{namespace}
 }
 
 // Dir returns the on-disk cache directory, creating it if needed.
@@ -58,13 +72,10 @@ func Dir() (string, error) {
 
 // keyFor builds the cache filename for one (thumbPath, width, height)
 // triple. Hashing keeps the filename short and filesystem-safe.
-func keyFor(thumbPath string, width, height int) string {
-	mu.Lock()
-	ns := namespace
-	mu.Unlock()
+func (s Server) keyFor(thumbPath string, width, height int) string {
 	id := fmt.Sprintf("%s|%d|%d", thumbPath, width, height)
-	if ns != "" {
-		id = ns + "|" + id
+	if s.ns != "" {
+		id = s.ns + "|" + id
 	}
 	sum := sha1.Sum([]byte(id))
 	return hex.EncodeToString(sum[:])
@@ -73,18 +84,28 @@ func keyFor(thumbPath string, width, height int) string {
 // Path returns the on-disk path the cache would use for this image.
 // The file may or may not exist — callers should Get/Put around it.
 func Path(thumbPath string, width, height int) (string, error) {
+	return Current().Path(thumbPath, width, height)
+}
+
+// Path is the package-level Path, for s's images.
+func (s Server) Path(thumbPath string, width, height int) (string, error) {
 	dir, err := Dir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, keyFor(thumbPath, width, height)), nil
+	return filepath.Join(dir, s.keyFor(thumbPath, width, height)), nil
 }
 
 // Get returns the cached bytes for a (thumbPath, width, height)
 // triple, or (nil, nil) on cache miss. Errors are reserved for
 // actual I/O failures. A hit marks the entry as recently used.
 func Get(thumbPath string, width, height int) ([]byte, error) {
-	p, err := Path(thumbPath, width, height)
+	return Current().Get(thumbPath, width, height)
+}
+
+// Get is the package-level Get, for s's images.
+func (s Server) Get(thumbPath string, width, height int) ([]byte, error) {
+	p, err := s.Path(thumbPath, width, height)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +126,12 @@ func Get(thumbPath string, width, height int) ([]byte, error) {
 // interleave into one file. Evicts old entries if the cache is over
 // budget.
 func Put(thumbPath string, width, height int, data []byte) error {
-	p, err := Path(thumbPath, width, height)
+	return Current().Put(thumbPath, width, height, data)
+}
+
+// Put is the package-level Put, for s's images.
+func (s Server) Put(thumbPath string, width, height int, data []byte) error {
+	p, err := s.Path(thumbPath, width, height)
 	if err != nil {
 		return err
 	}
@@ -139,7 +165,12 @@ func Put(thumbPath string, width, height int, data []byte) error {
 // Delete removes one entry, e.g. a cached image that no longer decodes,
 // so the next fetch goes back to the server instead of failing forever.
 func Delete(thumbPath string, width, height int) error {
-	p, err := Path(thumbPath, width, height)
+	return Current().Delete(thumbPath, width, height)
+}
+
+// Delete is the package-level Delete, for s's images.
+func (s Server) Delete(thumbPath string, width, height int) error {
+	p, err := s.Path(thumbPath, width, height)
 	if err != nil {
 		return err
 	}

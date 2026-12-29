@@ -26,7 +26,8 @@ func (b toneBackend) StreamURL(t media.Track) string {
 	return "av://lavfi:sine=duration=" + d
 }
 
-func newQueueTestModel(t *testing.T, secs map[string]string) Model {
+// newTestPlayer is a silent mpv, or skips the test without one.
+func newTestPlayer(t *testing.T) *player.Player {
 	t.Helper()
 	if _, err := exec.LookPath("mpv"); err != nil {
 		t.Skip("mpv not on PATH")
@@ -36,7 +37,12 @@ func newQueueTestModel(t *testing.T, secs map[string]string) Model {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { p.Close() })
-	return New(config.Config{}, toneBackend{secs: secs}, p, nil, nil, nil)
+	return p
+}
+
+func newQueueTestModel(t *testing.T, secs map[string]string) Model {
+	t.Helper()
+	return New(config.Config{}, toneBackend{secs: secs}, newTestPlayer(t), nil, nil, nil)
 }
 
 // syncUntil runs syncFromPlayer the way the tick / change loop does

@@ -154,3 +154,15 @@ func TestServerURLWithoutSchemeIsInvalid(t *testing.T) {
 		t.Errorf("error = %v, want a hint about the scheme", err)
 	}
 }
+
+func TestServerFromEnv(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("AMPTUI_DEFAULT_LIBRARY", "Music")
+	if c, _ := Load(); c.ServerFromEnv() {
+		t.Error("the default library isn't the server")
+	}
+	t.Setenv("AMPTUI_PLEX_TOKEN", "from-env")
+	if c, _ := Load(); !c.ServerFromEnv() {
+		t.Error("a token from the environment went unnoticed")
+	}
+}

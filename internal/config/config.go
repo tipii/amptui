@@ -127,6 +127,7 @@ var envVars = []struct {
 // a secret manager) would land in it the first time the sort modal or
 // settings screen saved.
 type override struct {
+	name    string
 	field   func(*Config) *string
 	fileVal string
 	envVal  string
@@ -169,11 +170,24 @@ func Load() (Config, error) {
 				v = NormalizeServerURL(v)
 			}
 			f := e.field(&c)
-			c.overrides = append(c.overrides, override{field: e.field, fileVal: *f, envVal: v})
+			c.overrides = append(c.overrides, override{name: e.name, field: e.field, fileVal: *f, envVal: v})
 			*f = v
 		}
 	}
 	return c, nil
+}
+
+// ServerFromEnv reports whether AMPTUI_* variables set the Plex server or
+// its token. They will again at the next start, whatever is saved
+// meanwhile.
+func (c Config) ServerFromEnv() bool {
+	for _, o := range c.overrides {
+		switch o.name {
+		case "AMPTUI_BACKEND", "AMPTUI_SERVER_URL", "AMPTUI_PLEX_TOKEN":
+			return true
+		}
+	}
+	return false
 }
 
 // ReportsPlayback reports whether playback reporting is on (the default).

@@ -14,7 +14,6 @@ import (
 
 	"github.com/NimbleMarkets/ntcharts/v2/picture"
 
-	"github.com/tipii/amptui/internal/backend"
 	"github.com/tipii/amptui/internal/chafa"
 	"github.com/tipii/amptui/internal/config"
 	"github.com/tipii/amptui/internal/imgcache"
@@ -26,6 +25,12 @@ import (
 // shows it. The spinner only ticks while needed: a forever-ticking one
 // re-rendered the whole screen ~10 times a second even when idle.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if r, ok := msg.(serverReply); ok {
+		if r.conn != m.conn {
+			return m, nil // from a server we've since left
+		}
+		msg = r.msg
+	}
 	model, cmd := m.update(msg)
 	next, ok := model.(Model)
 	if !ok {
@@ -44,7 +49,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		next.spinning = true
 		cmds = append(cmds, next.spinner.Tick)
 	}
-	return next, tea.Batch(cmds...)
+	return next, tagReplies(next.conn, tea.Batch(cmds...))
 }
 
 // applyKittyCapability switches artwork to the Kitty graphics protocol
@@ -177,6 +182,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		k := m.keymap
 
+		// The sign-in modal owns input while it is open.
+		if m.signIn != nil {
+			return m.routeSignInKey(msg)
+		}
 		// The help modal owns input while it is open.
 		if m.showHelp {
 			switch {
@@ -410,6 +419,13 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.serverName = msg.name
 		return m, nil
 
+	case signInPinMsg:
+		return m.applyPin(msg)
+	case signInServersMsg:
+		return m.applySignInServers(msg)
+	case signInReachedMsg:
+		return m.applyReached(msg)
+
 	case downloadPollMsg:
 		return m.applyDownloadPoll()
 
@@ -418,10 +434,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return updated, cmd
 
 	case librariesReadyMsg:
-		// Result of the first-time-setup fetch kicked off by the settings
-		// commit. Populate the picker list, resolve the active library
-		// (honoring cfg.DefaultLibrary if set), then chain into the same
-		// cache-sync + dashboard-load that Init runs on a normal start.
+		// Result of the fetch connect kicked off. Populate the picker
+		// list, resolve the active library (honoring cfg.DefaultLibrary
+		// if set), then chain into the same cache-sync + dashboard-load
+		// that Init runs on a normal start.
 		if msg.err != nil {
 			m.librarySyncing = false
 			m.libraryErr = msg.err
@@ -438,6 +454,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if len(m.libs) == 0 {
 			m.librarySyncing = false
+			m.libraryErr = errors.New("this server has no music library")
 			return m, nil
 		}
 		active := m.libs[0]
@@ -446,6 +463,13 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if m.libs[i].Key == m.cfg.DefaultLibrary ||
 					strings.EqualFold(m.libs[i].Title, m.cfg.DefaultLibrary) {
 					active = m.libs[i]
+					if m.level == levelLibraries && len(m.crumbs) == 0 {
+						// Open straight into it once it's loaded, as a
+						// launch does (see New).
+						m.list.Select(i)
+						m.pushCrumb(active.Title, active.Key)
+						m.loading = true
+					}
 					break
 				}
 			}
@@ -715,6 +739,12 @@ func (m Model) routeSettingsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case settingsOutcomeClose:
 		m.screen = m.settingsReturn
 		m.err = nil
+		if m.connectionPending() && m.cfg.IsValid() {
+			return m.connect()
+		}
+		m.settings.notice = ""
+	case settingsOutcomeSignIn:
+		return m.openSignIn()
 	case settingsOutcomeRefresh:
 		if !m.librarySyncing && len(m.libs) > 0 {
 			active, _ := m.activeLibrary()
@@ -744,16 +774,6 @@ func (m Model) routeSettingsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		v := m.settings.Values()
 		imagesEnabled := !m.cfg.Images && v.Images
 		imagesChanged := m.cfg.Images != v.Images
-		// Connection fields can't be swapped under a running client without
-		// a fragile teardown (cache is keyed per backend, the queue holds
-		// the old backend's stream URLs, etc.). Detect a change here — vs
-		// the config the live client was built from — so we can tell the
-		// user a relaunch is needed.
-		connChanged := m.cfg.Backend != v.Backend ||
-			m.cfg.ServerURL != config.NormalizeServerURL(v.ServerURL) ||
-			m.cfg.PlexToken != v.Token ||
-			m.cfg.JellyfinUsername != v.Username ||
-			m.cfg.JellyfinPassword != v.Password
 		m.cfg.Backend = v.Backend
 		m.cfg.ServerURL = config.NormalizeServerURL(v.ServerURL)
 		m.cfg.PlexToken = v.Token
@@ -782,12 +802,10 @@ func (m Model) routeSettingsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.gridArtists = m.cfg.DefaultViewArtist == "grid"
 		m.gridAlbums = m.cfg.DefaultViewAlbum == "grid"
 		m.settings.MarkSaved(m.cfg.Save())
-		// A live client with changed connection settings keeps using the
-		// old ones — flag a relaunch (the value is saved, so it takes
-		// effect next launch).
-		if m.client != nil && connChanged {
-			m.settings.NoteRelaunchRequired()
-		}
+		// Another server is only switched to on leaving settings: its
+		// details are entered one field at a time, and in between the new
+		// address would be sent the old server's token.
+		m.settings.notice = m.connectionNotice()
 		// Toggling Images flips the chrome between the no-image
 		// budget and the hero-thumb budget (an extra spacer + thumb
 		// rows). Resize the list so it doesn't run into the status
@@ -795,17 +813,12 @@ func (m Model) routeSettingsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if imagesChanged {
 			m.list.SetSize(m.width, m.listHeight())
 		}
-		// First-time setup: app started without credentials, user has now
-		// supplied them. Build the backend client and fetch the library
-		// list in the background so they can leave the settings screen and
-		// browse without restarting. Connection re-edits after a client
-		// already exists don't rebuild it — they flag a relaunch above.
+		// First-time setup: the app started without credentials and has
+		// them now. Connect in the background, so there's something to
+		// browse by the time they leave settings.
 		if m.client == nil && m.cfg.IsValid() {
-			m.client = backend.New(m.cfg)
-			imgcache.SetNamespace(m.cfg.Backend + "|" + m.cfg.ServerURL)
-			m.librarySyncing = true
-			m.libraryErr = nil
-			return m, tea.Batch(cmd, fetchLibraries(m.client), fetchServerName(m.client))
+			next, ccmd := m.connect()
+			return next, tea.Batch(cmd, ccmd)
 		}
 		// If the user just flipped Inline artwork on, the current
 		// screen has no thumbs yet — kick off the fetches now so

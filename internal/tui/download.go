@@ -12,6 +12,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/tipii/amptui/internal/downloader"
+	"github.com/tipii/amptui/internal/library"
 	"github.com/tipii/amptui/internal/media"
 	"github.com/tipii/amptui/internal/textutil"
 )
@@ -58,8 +59,12 @@ const (
 // download list. idx is the next track to process; written/skipped/errs
 // are filled in as the worker advances through tracks.
 type downloadJob struct {
-	id      int
-	label   string
+	id    int
+	label string
+	// client and lib are the server the tracks are on and its library,
+	// kept because the app can move to another server meanwhile.
+	client  media.Backend
+	lib     *library.Library
 	tracks  []media.Track
 	idx     int
 	written int
@@ -213,6 +218,8 @@ func (m Model) handleDownload() (Model, tea.Cmd) {
 	job := &downloadJob{
 		id:     m.nextDownloadJobID,
 		label:  label,
+		client: m.client,
+		lib:    m.library,
 		tracks: tracks,
 		state:  downloadQueued,
 	}
@@ -270,7 +277,7 @@ func (m Model) startNextDownloadJob() (Model, tea.Cmd) {
 			j.state = downloadRunning
 			m.setDownloadStatus(fmt.Sprintf("downloading %s (1/%d)", j.label, j.total()))
 			m.downloadErr = false
-			cmds := []tea.Cmd{m.downloadTickCmd(j.id, j.tracks[0])}
+			cmds := []tea.Cmd{m.downloadTickCmd(j)}
 			// One poll loop serves every job — a second would double the
 			// sample rate and halve each computed speed.
 			if !m.downloadPolling {
@@ -290,14 +297,15 @@ func (m Model) downloadQuality() media.DownloadQuality {
 	return media.ParseDownloadQuality(m.cfg.DownloadQuality)
 }
 
-// downloadTickCmd downloads one track and returns the result as a
-// downloadTickMsg tagged with the owning job's id, publishing byte
+// downloadTickCmd downloads job's next track and returns the result as a
+// downloadTickMsg tagged with the job's id, publishing byte
 // counts to m.dl as it copies. Everything the worker needs is captured
 // by value here — the goroutine must not read the Model, which the
 // Update loop is free to mutate while the download runs.
-func (m Model) downloadTickCmd(jobID int, t media.Track) tea.Cmd {
-	client, folder, q, live := m.client, m.cfg.DownloadFolder, m.downloadQuality(), m.dl
-	multiDisc := m.albumIsMultiDisc(t)
+func (m Model) downloadTickCmd(job *downloadJob) tea.Cmd {
+	jobID, t, client := job.id, job.tracks[job.idx], job.client
+	folder, q, live := m.cfg.DownloadFolder, m.downloadQuality(), m.dl
+	multiDisc := albumIsMultiDisc(job.lib, t)
 	return func() tea.Msg {
 		// No overall timeout: the downloader abandons a transfer that
 		// stops receiving data, and a big hi-res file on a slow link
@@ -318,14 +326,14 @@ func (m Model) downloadTickCmd(jobID int, t media.Track) tea.Cmd {
 // albumIsMultiDisc reports whether t's album spans more than one disc,
 // in which case each disc downloads into its own "Disc N" folder. Asked
 // of the whole album, not t, so disc 1 lands in "Disc 1" too.
-func (m Model) albumIsMultiDisc(t media.Track) bool {
+func albumIsMultiDisc(lib *library.Library, t media.Track) bool {
 	if t.Disc > 1 {
 		return true
 	}
-	if m.library == nil || t.AlbumRatingKey == "" {
+	if lib == nil || t.AlbumRatingKey == "" {
 		return false
 	}
-	for _, at := range m.library.Tracks(t.AlbumRatingKey) {
+	for _, at := range lib.Tracks(t.AlbumRatingKey) {
 		if at.Disc > 1 {
 			return true
 		}
@@ -369,7 +377,7 @@ func (m Model) applyDownloadTick(msg downloadTickMsg) (Model, tea.Cmd) {
 	// More tracks in this job? Tick again.
 	if job.idx < job.total() {
 		m.setDownloadStatus(job.statusLine())
-		return m, m.downloadTickCmd(job.id, job.tracks[job.idx])
+		return m, m.downloadTickCmd(job)
 	}
 
 	// Job complete — finalize state.

@@ -99,9 +99,9 @@ func fetchArtwork(client media.Backend, ratingKey, kind string) tea.Cmd {
 	if client == nil || ratingKey == "" {
 		return nil
 	}
-	cacheKey := "grid/" + ratingKey
+	cacheKey, cache := "grid/"+ratingKey, imgcache.Current()
 	return func() tea.Msg {
-		data, _ := imgcache.Get(cacheKey, 0, 0)
+		data, _ := cache.Get(cacheKey, 0, 0)
 		if len(data) == 0 {
 			ctx, cancel := context.WithTimeout(context.Background(), metaFetchTimeout)
 			defer cancel()
@@ -110,13 +110,13 @@ func fetchArtwork(client media.Backend, ratingKey, kind string) tea.Cmd {
 			if err != nil {
 				return thumbReadyMsg{kind: kind, key: ratingKey, err: err}
 			}
-			_ = imgcache.Put(cacheKey, 0, 0, data)
+			_ = cache.Put(cacheKey, 0, 0, data)
 		}
 		img, _, err := image.Decode(bytes.NewReader(data))
 		if err != nil {
 			// A truncated or corrupt entry would otherwise fail here on
 			// every visit; drop it so the next one refetches.
-			_ = imgcache.Delete(cacheKey, 0, 0)
+			_ = cache.Delete(cacheKey, 0, 0)
 			return thumbReadyMsg{kind: kind, key: ratingKey, err: err}
 		}
 		return thumbReadyMsg{kind: kind, key: ratingKey, img: img}

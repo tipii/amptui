@@ -225,11 +225,12 @@ func fetchCoverToCache(client media.Backend, albumKey string) tea.Cmd {
 	if client == nil || albumKey == "" {
 		return nil
 	}
+	cache := imgcache.Current()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), metaFetchTimeout)
 		defer cancel()
 		if data, err := client.FetchImage(ctx, client.ArtworkURL(albumKey)); err == nil && len(data) > 0 {
-			_ = imgcache.Put("grid/"+albumKey, 0, 0, data)
+			_ = cache.Put("grid/"+albumKey, 0, 0, data)
 		}
 		return mediaArtMsg{albumKey: albumKey}
 	}

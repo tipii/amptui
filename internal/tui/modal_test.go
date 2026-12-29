@@ -326,9 +326,9 @@ func TestSettingsSelectEdit(t *testing.T) {
 	}
 }
 
-// TestSettingsConnectionChangeWarnsRelaunch verifies that switching the
-// backend under a running client flags a relaunch and surfaces the notice.
-func TestSettingsConnectionChangeWarnsRelaunch(t *testing.T) {
+// TestSettingsIncompleteServerKeepsConnection: picking another backend
+// without its credentials leaves the running client alone, and says so.
+func TestSettingsIncompleteServerKeepsConnection(t *testing.T) {
 	libs := []media.MusicLibrary{{Key: "1", Title: "Music"}}
 	cfg := config.Config{Backend: "plex", ServerURL: "https://x", PlexToken: "t"}
 	// A non-nil client makes this a re-edit (not first-time setup).
@@ -357,11 +357,13 @@ func TestSettingsConnectionChangeWarnsRelaunch(t *testing.T) {
 	if m.cfg.Backend != "jellyfin" {
 		t.Fatalf("backend should be jellyfin after commit, got %q", m.cfg.Backend)
 	}
-	if !m.settings.relaunch {
-		t.Error("connection change under a running client should flag relaunch")
+	if !strings.Contains(m.View().Content, "still connected to the previous server") {
+		t.Error("settings should say the new server isn't in use")
 	}
-	if !strings.Contains(m.View().Content, "relaunch") {
-		t.Error("settings view should surface the relaunch notice")
+	client := m.client
+	upd, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m = upd.(Model); m.client != client || m.serverID() != "plex|https://x" {
+		t.Errorf("left for a server without credentials: %s", m.serverID())
 	}
 }
 
@@ -411,12 +413,12 @@ func TestDownloadQueueDrainsAllJobs(t *testing.T) {
 	// exercised. PartKey is what plex.StreamURL appends to the base URL.
 	m.nextDownloadJobID++
 	m.downloadJobs = append(m.downloadJobs, &downloadJob{
-		id: m.nextDownloadJobID, label: "A", state: downloadQueued,
+		id: m.nextDownloadJobID, label: "A", state: downloadQueued, client: m.client,
 		tracks: []media.Track{{Title: "a1", Artist: "X", Album: "A", Index: 1, PartKey: "/p/1"}},
 	})
 	m.nextDownloadJobID++
 	m.downloadJobs = append(m.downloadJobs, &downloadJob{
-		id: m.nextDownloadJobID, label: "B", state: downloadQueued,
+		id: m.nextDownloadJobID, label: "B", state: downloadQueued, client: m.client,
 		tracks: []media.Track{
 			{Title: "b1", Artist: "Y", Album: "B", Index: 1, PartKey: "/p/2"},
 			{Title: "b2", Artist: "Y", Album: "B", Index: 2, PartKey: "/p/3"},
